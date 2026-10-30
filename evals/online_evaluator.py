@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import os
 import statistics
 import time
@@ -41,6 +42,28 @@ CUSTOM_DIR = Path(__file__).resolve().parent / "custom"
 ANNOTATION_IDENTIFIER = "online-eval"
 
 
+_DeepEvalFaithfulnessTemplate = inspect.signature(
+    FaithfulnessMetric.__init__).parameters["evaluation_template"].default
+
+NOT_CLAIMS = (
+    "Do NOT extract greetings, sign-offs, thanks, apologies, offers of further help, or "
+    "statements about the conversation itself (for example 'Hi Tom!' or 'Feel free to ask "
+    "more!'). Only extract claims about the product, its features, plans, prices, limits, "
+    "settings or policies.\n\n"
+)
+
+
+class SupportFaithfulnessTemplate(_DeepEvalFaithfulnessTemplate):
+    """DeepEval's faithfulness prompts plus one rule. Without it, the judge counted
+    'Hi Tom!' and 'feel free to ask' as unsupported claims, which punished polite but
+    correct answers and would reward a fix that simply deleted greetings."""
+
+    @staticmethod
+    def generate_claims(**kwargs) -> str:
+        prompt = _DeepEvalFaithfulnessTemplate.generate_claims(**kwargs)
+        return prompt.replace("AI Output:", NOT_CLAIMS + "AI Output:", 1)
+
+
 CONTEXT_SUFFICIENCY_STEPS = [
     "Identify exactly what the customer is asking for in the input.",
     "Check whether the retrieval context states the specific facts needed to answer it.",
@@ -56,7 +79,8 @@ def metric_factories(judge: GPTModel) -> dict[str, Callable[[], BaseMetric]]:
         # only penalizes claims that contradict the context; we also penalize claims the
         # context does not mention, because those are hallucinations in a support bot.
         "faithfulness": lambda: FaithfulnessMetric(
-            threshold=0.7, model=judge, penalize_ambiguous_claims=True),
+            threshold=0.7, model=judge, penalize_ambiguous_claims=True,
+            evaluation_template=SupportFaithfulnessTemplate),
         # Share of the retrieved text that is relevant to the question (retrieval noise).
         "contextual_relevancy": lambda: ContextualRelevancyMetric(threshold=0.5, model=judge),
         # Did retrieval find the answer at all? A small custom LLM-judge metric (G-Eval).
@@ -120,11 +144,13 @@ async def score_request(request, factories, semaphore, rescore=False) -> tuple[l
 
 
 async def evaluate_once(project: str, hours: float, limit: int, concurrency: int,
-                        rescore: bool = False) -> None:
+                        rescore: bool = False, only: list[str] | None = None) -> None:
     # Reasoning models only accept their default temperature; older models get 0 for
     # repeatable scores.
     judge = GPTModel(model=JUDGE_MODEL, **({"temperature": 0} if JUDGE_MODEL.startswith("gpt-4") else {}))
     factories = metric_factories(judge)
+    if only:  # score just these metrics, e.g. after changing one metric's definition
+        factories = {name: make for name, make in factories.items() if name in only}
     requests = fetch_requests(project, hours)
     pending = [r for r in requests if needs_scoring(r, list(factories), rescore)][:limit]
     if not pending:
@@ -167,11 +193,12 @@ def main() -> None:
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--watch", type=int, default=0, help="re-run every N seconds")
     parser.add_argument("--rescore", action="store_true", help="re-score requests that already have scores")
+    parser.add_argument("--metrics", nargs="+", help="only these metrics (default: all)")
     args = parser.parse_args()
 
     while True:
         asyncio.run(evaluate_once(args.project, args.hours, args.limit, args.concurrency,
-                                  args.rescore))
+                                  args.rescore, args.metrics))
         if not args.watch:
             break
         time.sleep(args.watch)
