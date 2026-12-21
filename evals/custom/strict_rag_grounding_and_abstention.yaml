@@ -1,0 +1,17 @@
+# Drafted by the improvement loop. Review the criteria, then set status: active
+# and the online evaluator will start scoring every request with it.
+name: strict_rag_grounding_and_abstention
+status: draft
+criteria: Given the user question, actual output, and retrieved context, pass only if every factual claim
+  in the output is directly supported by the retrieved context. If the retrieved context lacks the specific
+  requested fact, the output must clearly abstain rather than infer from absence or general knowledge,
+  and it must not include unsupported advice or external-source suggestions.
+evaluation_params:
+- input
+- actual_output
+- retrieval_context
+threshold: 0.5
+source_issue: '#2 Answer generator is prompted to fill documentation gaps with general knowledge and does
+  not enforce valid citations'
+rule_id: invariant:answers_are_grounded
+drafted_at: '2026-12-21'
