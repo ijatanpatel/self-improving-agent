@@ -33,9 +33,9 @@ from dotenv import load_dotenv  # noqa: E402
 from loop.telemetry import RequestTrace, client, fetch_requests  # noqa: E402
 
 load_dotenv()
-# gpt-5-mini won a small calibration test: it caught 7 of 8 made-up answers, while
-# gpt-4.1-mini also failed correct answers and gpt-4.1 let most made-up answers pass.
-JUDGE_MODEL = os.getenv("JUDGE_MODEL", "gpt-5-mini")
+# Chosen by a small calibration test (evals/compare_judges.py). gpt-5-mini won it first; when
+# OpenAI retired that model, gpt-5.4-mini replaced it after passing the same test.
+JUDGE_MODEL = os.getenv("JUDGE_MODEL", "gpt-5.4-mini")
 PROJECT = os.getenv("PHOENIX_PROJECT", "support-bot")
 CUSTOM_DIR = Path(__file__).resolve().parent / "custom"
 # Re-scoring a span overwrites its previous score instead of adding a second one.
@@ -177,6 +177,9 @@ async def evaluate_once(project: str, hours: float, limit: int, concurrency: int
             print(f"  scored {done}/{len(pending)}", flush=True)
 
     await asyncio.gather(*(score_and_save(r) for r in pending))
+    if not annotations:  # e.g. the judge model was retired: fail loudly, not silently
+        raise RuntimeError(f"The judge ({JUDGE_MODEL}) returned no scores for {len(pending)} "
+                           "requests; see the errors above. Set JUDGE_MODEL to a model your key can use.")
     print(f"Wrote {len(annotations)} annotations; judge cost about ${cost:.3f}")
     for name in factories:
         scores = [a["result"]["score"] for a in annotations if a["name"] == name]

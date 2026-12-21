@@ -124,8 +124,13 @@ def verify_issue(issue_id: int, comment: bool = False) -> str:
     report = format_report(issue, summaries["before"], summaries["after"], branch)
     (out_dir / f"before-after-{stamp}.md").write_text(report, encoding="utf-8")
     (out_dir / f"before-after-{stamp}.json").write_text(json.dumps(summaries, indent=2), encoding="utf-8")
+    missing = [n for n in EVAL_NAMES if summaries["before"]["evals"][n] is None
+               or summaries["after"]["evals"][n] is None]
+    if missing:  # never post a table with holes in it
+        return report + f"\nNot posted: no scores for {', '.join(missing)}. Check the judge.\n"
     if comment and pr["target"].startswith("https://"):
-        subprocess.run(["gh", "pr", "comment", pr["target"], "--body", report],
+        subprocess.run(["gh", "pr", "comment", pr["target"], "--body", report,
+                        "--edit-last", "--create-if-none"],  # one table per PR, updated in place
                        env=_github_env(), check=True, capture_output=True, text=True)
         report += f"\nPosted as a comment on {pr['target']}\n"
     return report
