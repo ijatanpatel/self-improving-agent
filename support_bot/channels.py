@@ -36,18 +36,13 @@ def handle_message(text: str, channel: str = "web") -> BotReply:
         "support_request",
         attributes={SPAN_KIND: CHAIN, "app.channel": channel, "app.version": config.APP_VERSION},
     ) as span:
-        if channel == "email":
-            # Emails were already spam-filtered by our mail provider, so they go straight
-            # to the pipeline once quoted replies and signatures are removed.
-            question = strip_email_noise(text)
+        normalized_text = strip_email_noise(text) if channel == "email" else text
+        check = guardrail.check(normalized_text)
+        question = check.clean_text
+        if check.passed:
             reply = pipeline.answer(question)
         else:
-            check = guardrail.check(text)
-            question = check.clean_text
-            if check.passed:
-                reply = pipeline.answer(question)
-            else:
-                reply = BotReply(text=BLOCKED_REPLY, blocked=True)
+            reply = BotReply(text=BLOCKED_REPLY, blocked=True)
 
         span.set_attribute(INPUT, question)
         span.set_attribute(OUTPUT, reply.text)
