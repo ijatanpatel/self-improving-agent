@@ -192,20 +192,15 @@ def open_pr(store: IssueStore, issue: dict, push: bool = True) -> str:
     detail = {"branch": branch, "worktree": str(worktree), "commit": commit, "files": files,
               "tests_passed": passed, "fix_cost_usd": round(result.cost_usd, 4)}
 
+    target = f"local branch {branch}"
     if push and settings.GITHUB_REPO:
-        env = _github_env()
-        url = f"https://github.com/{settings.GITHUB_REPO}.git"
-        git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-            "push", url, f"HEAD:refs/heads/{branch}", cwd=worktree, env=env)
-        body_file = worktree.parent / f"{branch.replace('/', '-')}-body.md"
-        body_file.write_text(body, encoding="utf-8")
-        target = subprocess.run(
-            ["gh", "pr", "create", "--repo", settings.GITHUB_REPO, "--base", settings.BASE_BRANCH,
-             "--head", branch, "--title", f"fix: {issue['title']}", "--body-file", str(body_file)],
-            cwd=worktree, env=env, capture_output=True, text=True, check=True,
-        ).stdout.strip().splitlines()[-1]
+        try:
+            target = _push_and_open_pr(branch, worktree, body, issue)
+        except (subprocess.CalledProcessError, RuntimeError) as exc:
+            # Keep the local branch on record so a re-run does not start over blindly.
+            store.record_exit(issue["id"], "pr", target, {**detail, "push_error": str(exc)})
+            return f"committed {target} but pushing or opening the PR failed: {exc}"
     else:
-        target = f"local branch {branch}"
         (worktree.parent / f"{branch.replace('/', '-')}-body.md").write_text(body, encoding="utf-8")
 
     store.record_exit(issue["id"], "pr", target, detail)
@@ -213,7 +208,21 @@ def open_pr(store: IssueStore, issue: dict, push: bool = True) -> str:
     return f"opened {target} (commit {commit}, fix agent cost about ${result.cost_usd:.2f})"
 
 
-def fix_issue(issue_id: int, push: bool = True) -> list[str]:
+def _push_and_open_pr(branch: str, worktree: Path, body: str, issue: dict) -> str:
+    env = _github_env()
+    url = f"https://github.com/{settings.GITHUB_REPO}.git"
+    git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+        "push", url, f"HEAD:refs/heads/{branch}", cwd=worktree, env=env)
+    body_file = worktree.parent / f"{branch.replace('/', '-')}-body.md"
+    body_file.write_text(body, encoding="utf-8")
+    return subprocess.run(
+        ["gh", "pr", "create", "--repo", settings.GITHUB_REPO, "--base", settings.BASE_BRANCH,
+         "--head", branch, "--title", f"fix: {issue['title']}", "--body-file", str(body_file)],
+        cwd=worktree, env=env, capture_output=True, text=True, check=True,
+    ).stdout.strip().splitlines()[-1]
+
+
+def fix_issue(issue_id: int, push: bool = True, hours: float = 24) -> list[str]:
     """Run every exit for one issue and report what happened."""
     from loop.agent import setup_loop_tracing
 
@@ -226,7 +235,7 @@ def fix_issue(issue_id: int, push: bool = True) -> list[str]:
         return [f"Issue #{issue_id} is {issue['status']}; nothing to do."]
     lines = []
     try:
-        lines.append(f"dataset:   {add_to_dataset(store, issue)}")
+        lines.append(f"dataset:   {add_to_dataset(store, issue, hours)}")
     except Exception as exc:  # the PR is still useful without a dataset
         lines.append(f"dataset:   skipped ({exc})")
     lines.append(f"pr:        {open_pr(store, issue, push=push)}")
@@ -235,9 +244,9 @@ def fix_issue(issue_id: int, push: bool = True) -> list[str]:
     return [f"Issue #{issue_id} {issue['title']}"] + [f"  {line}" for line in lines]
 
 
-def fix_open_issues(push: bool = True) -> list[str]:
+def fix_open_issues(push: bool = True, hours: float = 24) -> list[str]:
     store = IssueStore()
     lines = []
     for issue in sorted(store.list_issues(("open",)), key=lambda i: SEVERITY_ORDER[i["severity"]]):
-        lines += fix_issue(issue["id"], push)
+        lines += fix_issue(issue["id"], push, hours)
     return lines or ["No open issues to fix."]

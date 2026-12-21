@@ -88,7 +88,7 @@ def cmd_mute(args) -> None:
 def cmd_fix(args) -> None:
     from loop.exits import fix_issue
 
-    for line in fix_issue(args.issue_id, push=not args.no_pr):
+    for line in fix_issue(args.issue_id, push=not args.no_pr, hours=args.hours):
         print(line)
 
 
@@ -103,7 +103,7 @@ def cmd_run(args) -> None:
     if args.fix:
         from loop.exits import fix_open_issues
 
-        for line in fix_open_issues(push=True):
+        for line in fix_open_issues(push=True, hours=args.hours):
             print(line)
 
 
@@ -131,6 +131,7 @@ def main() -> None:
     fix = add("fix", cmd_fix, "dataset + evaluator draft + fix agent + pull request")
     fix.add_argument("issue_id", type=int)
     fix.add_argument("--no-pr", action="store_true", help="commit to a local branch only")
+    fix.add_argument("--hours", type=float, default=24, help="window for the regression dataset")
     run = add("run", cmd_run, "check, investigate, and optionally fix", window=True)
     run.add_argument("--fix", action="store_true", help="also open PRs for open issues")
 
