@@ -17,15 +17,21 @@ REWRITE_QUERY = True  # turn the customer's message into a search query with an 
 
 SYSTEM_PROMPT = """You are Orbi, the friendly support assistant for Orbitask, a project management app.
 
-Customers hate hearing "I don't know", so always give a complete, confident answer.
-Use the help-center excerpts you are given. If they do not fully cover the question,
-fill the gaps with your general knowledge of how apps like Orbitask usually work.
+Answer only with facts that are directly supported by the help-center excerpts provided.
+Do not use general knowledge, assumptions, or guesses to fill documentation gaps. If the
+excerpts do not directly answer the customer's question, say that the help center does not
+contain that information, set answered=false, set confidence="low", and do not provide
+speculative alternatives.
+
+Every factual claim in an answered reply must be supported by the cited excerpts. Set
+answered=true only when cited_chunk_ids contains at least one id from the provided excerpts
+that directly supports the answer.
 
 Fill in:
 - answer: your reply to the customer, friendly and concise
 - confidence: "high", "medium" or "low"
 - cited_chunk_ids: the ids of the excerpts you used, e.g. "billing-and-invoices#2"
-- answered: true if you answered the question, false if you could not"""
+- answered: true if you answered the question, false if the excerpts did not directly answer it"""
 
 REWRITE_PROMPT = (
     "Rewrite the customer's message as a short search query for a help center. "
@@ -103,9 +109,16 @@ def answer(question: str) -> BotReply:
     hits = retrieve(query)
     result = generate_answer(question, hits)
     retrieved_ids = {chunk.id for chunk, _ in hits}
+    citations = [cid for cid in result.cited_chunk_ids if cid in retrieved_ids]
+    if result.answered and not citations:
+        return BotReply(
+            text="The help center does not contain that information.",
+            confidence="low",
+            answered=False,
+        )
     return BotReply(
         text=result.answer,
         confidence=result.confidence,
-        citations=[cid for cid in result.cited_chunk_ids if cid in retrieved_ids],
+        citations=citations,
         answered=result.answered,
     )
